@@ -92,13 +92,20 @@ jobs:
             core.setOutput('tracking_url', created.data.html_url);
             core.setOutput('invoke', 'true');
 
+      # google-labs-code/jules-action has disappeared from GitHub — runs since
+      # 2026-12-10 die with "Unable to resolve action ... not found" before a
+      # single step executes. Rather than pin a third-party fork that would
+      # hold JULES_API_KEY, this step makes the same call the action made:
+      # create a Jules session against this repository, starting from main, in
+      # AUTO_CREATE_PR mode, so the repair arrives as a PR to review and never
+      # as a push. `curl -f` keeps a failed dispatch red on the run — the
+      # tracking issue above already tells the reader to close it manually
+      # before retrying.
       - name: Ask Jules to repair CI
         if: steps.gate.outputs.invoke == 'true'
-        uses: google-labs-code/jules-action@v1.0.0
-        with:
-          jules_api_key: ${{ secrets.JULES_API_KEY }}
-          starting_branch: main
-          prompt: |
+        env:
+          JULES_API_KEY: ${{ secrets.JULES_API_KEY }}
+          JULES_PROMPT: |
             Fix a failing GitHub Actions workflow.
 
             Repository: ${{ github.repository }}
@@ -138,3 +145,21 @@ jobs:
 
             Include root cause, changes, and test
             results in the PR description.
+        run: |
+          jq -n \
+            --arg prompt "$JULES_PROMPT" \
+            --arg repo "$GITHUB_REPOSITORY" \
+            '{
+              prompt: $prompt,
+              sourceContext: {
+                source: "sources/github/\($repo)",
+                githubRepoContext: { startingBranch: "main" }
+              },
+              requirePlanApproval: false,
+              automationMode: "AUTO_CREATE_PR"
+            }' >jules-payload.json
+          curl -fsS https://jules.googleapis.com/v1alpha/sessions \
+            -X POST \
+            -H 'Content-Type: application/json' \
+            -H "X-Goog-Api-Key: $JULES_API_KEY" \
+            -d @jules-payload.json
